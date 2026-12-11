@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'screens/file_picker_screen.dart';
 
@@ -15,6 +15,7 @@ class MyApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       title: 'mlocate DB Explorer',
       theme: ThemeData(primarySwatch: Colors.blue),
+      builder: (context, child) => MaterialUiCompatibilityBridge(child: child!),
       home: const FilePickerScreen(),
     );
   }
