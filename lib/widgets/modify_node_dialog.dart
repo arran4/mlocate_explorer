@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../models/node.dart';
 
 class ModifyNodeDialog extends StatefulWidget {
@@ -26,8 +26,9 @@ class _ModifyNodeDialogState extends State<ModifyNodeDialog> {
   void initState() {
     super.initState();
     _nameController = TextEditingController(text: widget.node.label);
-    _sizeController =
-        TextEditingController(text: widget.node.sizeOverride?.toString() ?? '');
+    _sizeController = TextEditingController(
+      text: widget.node.sizeOverride?.toString() ?? '',
+    );
     _modifiedTime = widget.node.modifiedTime;
   }
 
@@ -138,8 +139,9 @@ class _ModifyNodeDialogState extends State<ModifyNodeDialog> {
 
             if (_sizeController.text.isNotEmpty) {
               final parsedSize = int.tryParse(_sizeController.text);
-              widget.node.sizeOverride =
-                  (parsedSize != null && parsedSize >= 0) ? parsedSize : null;
+              widget.node.sizeOverride = (parsedSize != null && parsedSize >= 0)
+                  ? parsedSize
+                  : null;
             } else {
               widget.node.sizeOverride = null;
             }

@@ -112,8 +112,9 @@ class MlocateDBParser {
         if (isLastNode ||
             now.difference(_lastProgressTime).inMilliseconds >= 500) {
           _lastProgressTime = now;
-          double calculateProgress =
-              _nodeCounter > 0 ? (_calculatedNodes / _nodeCounter) : 0.0;
+          double calculateProgress = _nodeCounter > 0
+              ? (_calculatedNodes / _nodeCounter)
+              : 0.0;
           onProgress!(
             0.9 + (calculateProgress * 0.1),
             'Calculating node statistics ($_calculatedNodes / $_nodeCounter nodes)...',

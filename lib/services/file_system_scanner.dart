@@ -27,8 +27,8 @@ class FileSystemScanner {
     String label = rootPath == '/'
         ? '/'
         : rootPath
-            .split('/')
-            .lastWhere((e) => e.isNotEmpty, orElse: () => rootPath);
+              .split('/')
+              .lastWhere((e) => e.isNotEmpty, orElse: () => rootPath);
 
     rootNode = Node(
       key: rootPath,
@@ -42,7 +42,9 @@ class FileSystemScanner {
   }
 
   (int deepFiles, int deepFolders) _scanDirectory(
-      Directory dir, Node parentNode) {
+    Directory dir,
+    Node parentNode,
+  ) {
     if (onProgress != null) {
       final now = DateTime.now();
       if (now.difference(_lastProgressTime).inMilliseconds >= 500) {
