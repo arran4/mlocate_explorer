@@ -74,6 +74,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version-file: .fvmrc
           channel: stable
       - run: flutter --version
       - run: flutter pub get
@@ -122,6 +123,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version-file: .fvmrc
           channel: stable
       - run: flutter --version
       - run: flutter pub get
@@ -136,6 +138,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version-file: .fvmrc
           channel: stable
       - run: flutter --version
       - run: flutter pub get
@@ -150,6 +153,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version-file: .fvmrc
           channel: stable
       - name: Install dependencies
         run: |
@@ -271,6 +275,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version-file: .fvmrc
           channel: stable
       - run: flutter pub get
       - run: flutter build windows --release
@@ -295,6 +300,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version-file: .fvmrc
           channel: stable
       - run: flutter pub get
       - run: flutter build macos --release
@@ -336,6 +342,7 @@ jobs:
           java-version: '17'
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version-file: .fvmrc
           channel: stable
       - run: flutter pub get
       - run: flutter build apk --release
@@ -359,6 +366,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version-file: .fvmrc
           channel: stable
       - run: flutter pub get
 
@@ -401,6 +409,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version-file: .fvmrc
           channel: stable
       - run: flutter pub get
       - run: flutter build web --release --base-href /mlocate_explorer/
