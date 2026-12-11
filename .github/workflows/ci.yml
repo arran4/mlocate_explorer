@@ -39,6 +39,7 @@ jobs:
       run_code_checks: ${{ steps.decide.outputs.run_code_checks }}
       run_build: ${{ steps.decide.outputs.run_build }}
       run_release: ${{ steps.decide.outputs.run_release }}
+      tag_name: ${{ steps.get_version.outputs.tag_name }}
     steps:
       - id: decide
         run: |
@@ -62,6 +63,541 @@ jobs:
           else
             echo "run_release=false" >> "$GITHUB_OUTPUT"
           fi
+
+      - uses: actions/checkout@v4
+        if: steps.decide.outputs.run_release == 'true'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Determine unused release tag
+        id: get_version
+        if: steps.decide.outputs.run_release == 'true'
+        env:
+          RELEASE_MODE: ${{ inputs.mode }}
+          VERSION_OVERRIDE: ${{ inputs.release_version_override }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --tags
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            tag="$GITHUB_REF_NAME"
+          elif [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "Manual releases must use main or an existing tag" >&2; exit 1
+          elif [[ -n "$VERSION_OVERRIDE" ]]; then
+            tag="v${VERSION_OVERRIDE#v}"
+          else
+            latest=$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+
+    name: Flutter format (fast path)
+    needs: [route]
+    if: ${{ needs.route.outputs.run_code_checks == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version-file: .fvmrc
+          channel: stable
+      - run: flutter --version
+      - run: flutter pub get
+
+      - name: Check formatting
+        id: format
+        run: |
+          dart format .
+          if [[ -n $(git status --porcelain -- '*.dart') ]]; then
+            echo "changes=true" >> "$GITHUB_OUTPUT"
+            git status --porcelain -- '*.dart'
+            git diff -- '*.dart'
+          else
+            echo "changes=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create PR for formatting fixes
+        if: steps.format.outputs.changes == 'true' && github.event_name == 'workflow_dispatch' && github.event.inputs.allow_prs == 'true'
+        uses: peter-evans/create-pull-request@v7
+        continue-on-error: true
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          commit-message: "style: apply dart format"
+          title: "style: apply dart format for ${{ github.head_ref || github.ref_name }}"
+          body: "Automated PR to fix dart formatting issues."
+          branch: "automated/dart-format-${{ github.head_ref || github.ref_name }}"
+          base: ${{ github.head_ref || github.ref_name }}
+          delete-branch: true
+
+      - name: Fail if formatting issues existed
+        if: steps.format.outputs.changes == 'true'
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ github.event.inputs.allow_prs }}" == "true" ]]; then
+            echo "Formatting issues detected. A PR has been created with the fixes."
+          else
+            echo "Formatting issues detected. Please run 'dart format .' locally, or trigger this workflow manually with allow_prs=true to auto-create a PR."
+          fi
+          exit 1
+
+  flutter-analyze:
+    name: Flutter analyze (fast path)
+    needs: [route]
+    if: ${{ needs.route.outputs.run_code_checks == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version-file: .fvmrc
+          channel: stable
+      - run: flutter --version
+      - run: flutter pub get
+      - run: flutter analyze
+
+  flutter-test:
+    name: Flutter test (fast path)
+    needs: [route]
+    if: ${{ needs.route.outputs.run_code_checks == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version-file: .fvmrc
+          channel: stable
+      - run: flutter --version
+      - run: flutter pub get
+      - run: flutter test
+
+  build-linux:
+    name: Build Linux
+    env:
+      PACKAGE_VERSION: ${{ needs.route.outputs.tag_name && needs.route.outputs.tag_name || 'v1.0.0' }}
+    needs: [route, flutter-format, flutter-analyze, flutter-test]
+    if: ${{ needs.route.outputs.run_build == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version-file: .fvmrc
+          channel: stable
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev
+          sudo apt-get install -y ruby ruby-dev rubygems build-essential
+          sudo gem install --no-document fpm
+          sudo apt-get install -y flatpak flatpak-builder libfuse2
+      - name: Set release build version
+        if: needs.route.outputs.run_release == 'true'
+        shell: bash
+        env:
+          TAG: ${{ needs.route.outputs.tag_name }}
+        run: |
+          python -c 'import pathlib,re,os; p=pathlib.Path("pubspec.yaml"); v=os.environ["TAG"][1:]+"+"+os.environ["GITHUB_RUN_NUMBER"]; s,n=re.subn(r"(?m)^version:.*$", "version: "+v, p.read_text()); assert n==1; p.write_text(s)'
+      - run: flutter pub get
+      - run: flutter build linux --release
+
+      - name: Create Linux zip
+        run: |
+          cp macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_512.png build/linux/x64/release/bundle/flatpak-icon.png
+          cd build/linux/x64/release/bundle
+          tar -czf ../../../../../mlocate_explorer-linux.tar.gz .
+          rm flatpak-icon.png
+
+      - name: Build AppImage
+        run: |
+          wget -q https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage -O appimagetool
+          chmod +x appimagetool
+          mkdir -p AppDir/usr/bin
+          mkdir -p AppDir/usr/share/applications
+          mkdir -p AppDir/usr/share/icons/hicolor/256x256/apps
+          cp -r build/linux/x64/release/bundle/* AppDir/usr/bin/
+
+          cat << 'DESKTOP' > AppDir/usr/share/applications/mlocate_explorer.desktop
+          [Desktop Entry]
+          Type=Application
+          Name=Mlocate Explorer
+          Exec=mlocate_explorer
+          Icon=mlocate_explorer
+          Categories=Utility;
+          DESKTOP
+
+          cp assets/icon.png AppDir/usr/share/icons/hicolor/256x256/apps/mlocate_explorer.png
+          cp assets/icon.png AppDir/mlocate_explorer.png
+          cp AppDir/usr/share/applications/mlocate_explorer.desktop AppDir/
+
+          cat << 'SCRIPT' > AppDir/AppRun
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "${0}")")"
+          exec "${HERE}/usr/bin/mlocate_explorer" "$@"
+          SCRIPT
+          chmod +x AppDir/AppRun
+
+          export ARCH=x86_64
+          APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool AppDir mlocate_explorer-x86_64.AppImage
+
+      - name: Build DEB
+        run: |
+          fpm -s dir -t deb -n mlocate_explorer -v "${PACKAGE_VERSION#v}" --prefix /opt/mlocate_explorer build/linux/x64/release/bundle/=/opt/mlocate_explorer
+
+      - name: Build RPM
+        run: |
+          sudo apt-get install -y rpm
+          fpm -s dir -t rpm -n mlocate_explorer -v "${PACKAGE_VERSION#v}" --prefix /opt/mlocate_explorer build/linux/x64/release/bundle/=/opt/mlocate_explorer
+
+      - name: Build APK
+        run: |
+          fpm -s dir -t apk -n mlocate_explorer -v "${PACKAGE_VERSION#v}" --prefix /opt/mlocate_explorer build/linux/x64/release/bundle/=/opt/mlocate_explorer
+      - name: Build Pacman
+        run: |
+          sudo apt-get install -y libarchive-tools zstd
+          fpm -s dir -t pacman -n mlocate_explorer -v "${PACKAGE_VERSION#v}" --prefix /opt/mlocate_explorer build/linux/x64/release/bundle/=/opt/mlocate_explorer
+
+      - name: Build Flatpak
+        run: |
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          cat << 'FLATPAK' > mlocate_explorer.flatpak.yml
+          app-id: com.example.mlocate_explorer
+          runtime: org.freedesktop.Platform
+          runtime-version: '24.08'
+          sdk: org.freedesktop.Sdk
+          command: mlocate_explorer
+          modules:
+            - name: mlocate_explorer
+              buildsystem: simple
+              build-commands:
+                - mkdir -p /app/bin/
+                - cp -r bundle/* /app/bin/
+              sources:
+                - type: dir
+                  path: build/linux/x64/release/bundle
+                  dest: bundle
+          FLATPAK
+          flatpak-builder --user --repo=repo --force-clean --install-deps-from=flathub build-dir mlocate_explorer.flatpak.yml
+          flatpak build-bundle repo mlocate_explorer.flatpak com.example.mlocate_explorer
+
+      - name: Clean build directory for Snapcraft
+        run: rm -rf build/
+
+      - name: Set Snap version
+        if: needs.route.outputs.run_release == 'true'
+        run: |
+          sed -i "s/^version:.*/version: \"${PACKAGE_VERSION#v}+${GITHUB_RUN_NUMBER}\"/" snapcraft.yaml
+      - name: Build Snap
+        uses: snapcore/action-build@v1
+        id: build-snap
+
+      - name: Upload Linux Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-artifacts
+          retention-days: 1
+          path: |
+            mlocate_explorer-linux.tar.gz
+            mlocate_explorer-x86_64.AppImage
+            *.deb
+            *.rpm
+            *.apk
+            *.flatpak
+            *.snap
+            *.pkg.tar.zst
+
+  build-windows:
+    name: Build Windows
+    needs: [route, flutter-format, flutter-analyze, flutter-test]
+    if: ${{ needs.route.outputs.run_build == 'true' }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ensure unzip is available for Flutter setup
+        shell: bash
+        run: |
+          if ! command -v unzip >/dev/null 2>&1; then
+            choco install unzip -y --no-progress
+          fi
+          command -v unzip
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version-file: .fvmrc
+          channel: stable
+      - name: Set release build version
+        if: needs.route.outputs.run_release == 'true'
+        shell: bash
+        env:
+          TAG: ${{ needs.route.outputs.tag_name }}
+        run: |
+          python -c 'import pathlib,re,os; p=pathlib.Path("pubspec.yaml"); v=os.environ["TAG"][1:]+"+"+os.environ["GITHUB_RUN_NUMBER"]; s,n=re.subn(r"(?m)^version:.*$", "version: "+v, p.read_text()); assert n==1; p.write_text(s)'
+      - run: flutter pub get
+      - run: flutter build windows --release
+
+      - name: Create Windows zip
+        run: |
+          Compress-Archive -Path build\windows\x64\runner\Release\* -DestinationPath mlocate_explorer-windows.zip
+
+      - name: Upload Windows Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-artifacts
+          retention-days: 1
+          path: mlocate_explorer-windows.zip
+
+  build-macos:
+    name: Build macOS
+    needs: [route, flutter-format, flutter-analyze, flutter-test]
+    if: ${{ needs.route.outputs.run_build == 'true' }}
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version-file: .fvmrc
+          channel: stable
+      - name: Set release build version
+        if: needs.route.outputs.run_release == 'true'
+        shell: bash
+        env:
+          TAG: ${{ needs.route.outputs.tag_name }}
+        run: |
+          python -c 'import pathlib,re,os; p=pathlib.Path("pubspec.yaml"); v=os.environ["TAG"][1:]+"+"+os.environ["GITHUB_RUN_NUMBER"]; s,n=re.subn(r"(?m)^version:.*$", "version: "+v, p.read_text()); assert n==1; p.write_text(s)'
+      - run: flutter pub get
+      - run: flutter build macos --release
+
+      - name: Create macOS zip
+        run: |
+          cd build/macos/Build/Products/Release
+          ditto -c -k --sequesterRsrc --keepParent mlocate_explorer.app ../../../../../mlocate_explorer-macos.zip
+
+      - name: Build DMG
+        run: |
+          npm install -g appdmg
+          appdmg appdmg.json mlocate_explorer.dmg
+
+      - name: Build PKG
+        run: |
+          pkgbuild --component build/macos/Build/Products/Release/mlocate_explorer.app --install-location /Applications mlocate_explorer.pkg
+
+      - name: Upload macOS Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-artifacts
+          retention-days: 1
+          path: |
+            mlocate_explorer-macos.zip
+            mlocate_explorer.dmg
+            mlocate_explorer.pkg
+
+  build-android:
+    name: Build Android
+    needs: [route, flutter-format, flutter-analyze, flutter-test]
+    if: ${{ needs.route.outputs.run_build == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v3
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version-file: .fvmrc
+          channel: stable
+      - name: Set release build version
+        if: needs.route.outputs.run_release == 'true'
+        shell: bash
+        env:
+          TAG: ${{ needs.route.outputs.tag_name }}
+        run: |
+          python -c 'import pathlib,re,os; p=pathlib.Path("pubspec.yaml"); v=os.environ["TAG"][1:]+"+"+os.environ["GITHUB_RUN_NUMBER"]; s,n=re.subn(r"(?m)^version:.*$", "version: "+v, p.read_text()); assert n==1; p.write_text(s)'
+      - run: flutter pub get
+      - run: flutter build apk --release
+      - run: flutter build appbundle --release
+
+      - name: Upload Android Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-artifacts
+          retention-days: 1
+          path: |
+            build/app/outputs/flutter-apk/app-release.apk
+            build/app/outputs/bundle/release/app-release.aab
+
+  build-ios:
+    name: Build iOS
+    needs: [route, flutter-format, flutter-analyze, flutter-test]
+    if: ${{ needs.route.outputs.run_build == 'true' }}
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version-file: .fvmrc
+          channel: stable
+      - name: Set release build version
+        if: needs.route.outputs.run_release == 'true'
+        shell: bash
+        env:
+          TAG: ${{ needs.route.outputs.tag_name }}
+        run: |
+          python -c 'import pathlib,re,os; p=pathlib.Path("pubspec.yaml"); v=os.environ["TAG"][1:]+"+"+os.environ["GITHUB_RUN_NUMBER"]; s,n=re.subn(r"(?m)^version:.*$", "version: "+v, p.read_text()); assert n==1; p.write_text(s)'
+      - run: flutter pub get
+
+      - name: Build unsigned iOS app
+        run: flutter build ios --release --no-codesign
+
+      - name: Zip iOS payload
+        run: |
+          mkdir -p Payload
+          cp -r build/ios/iphoneos/Runner.app Payload/
+          zip -r mlocate_explorer-ios-unsigned.ipa Payload
+
+      # SIGNED PATHWAY (commented out as requested)
+      # - name: Build signed iOS ipa
+      #   run: flutter build ipa --release --export-options-plist=ios/ExportOptions.plist
+      #
+      # - name: Upload signed IPA
+      #   uses: actions/upload-artifact@v4
+      #   with:
+      #     name: ios-artifacts-signed
+      #     retention-days: 1
+      #     path: build/ios/ipa/*.ipa
+
+      - name: Upload unsigned iOS Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-artifacts
+          retention-days: 1
+          path: mlocate_explorer-ios-unsigned.ipa
+
+  build-deploy-web:
+    name: Build & Deploy Web
+    needs: [route, flutter-format, flutter-analyze, flutter-test]
+    runs-on: ubuntu-latest
+    if: needs.route.outputs.run_release == 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version-file: .fvmrc
+          channel: stable
+      - name: Set release build version
+        if: needs.route.outputs.run_release == 'true'
+        shell: bash
+        env:
+          TAG: ${{ needs.route.outputs.tag_name }}
+        run: |
+          python -c 'import pathlib,re,os; p=pathlib.Path("pubspec.yaml"); v=os.environ["TAG"][1:]+"+"+os.environ["GITHUB_RUN_NUMBER"]; s,n=re.subn(r"(?m)^version:.*$", "version: "+v, p.read_text()); assert n==1; p.write_text(s)'
+      - run: flutter pub get
+      - run: flutter build web --release --base-href /mlocate_explorer/
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v4
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: 'build/web'
+          retention-days: 1
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [route, build-linux, build-windows, build-macos, build-android, build-ios]
+    if: ${{ needs.route.outputs.run_release == 'true' }}
+    runs-on: ubuntu-latest
+    outputs:
+      tag_name: ${{ needs.route.outputs.tag_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Collect artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-release
+          merge-multiple: true
+
+      - name: Display structure of downloaded files
+        run: ls -R dist-release
+
+      - name: Recheck release identity before upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          tag: ${{ needs.route.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          git fetch --tags
+          # Fail closed before any upload to an existing published release.
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | [.tag_name, (.draft | tostring)] | @tsv')
+          if awk -F '\t' -v tag="$tag" '$1 == tag {found=1} END {exit !found}' <<< "$releases"; then
+            echo "Release $tag already exists; choose an unused version" >&2
+            exit 1
+          fi
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            test "$(git rev-parse "$tag^{commit}")" = "$GITHUB_SHA"
+          fi
+      - name: Create draft GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.route.outputs.tag_name }}
+          draft: true
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          discussion_category_name: '📣 Announcements'
+          files: dist-release/**
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Stage Flatpak package metadata
+        uses: arran4/pull-packager@v0.0.10
+        with:
+          version: v0.0.10
+          mode: release
+          tag: ${{ needs.route.outputs.tag_name }}
+          targets: flatpak
+          upload: 'false'
+      - name: Verify the exact Flatpak release archive
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder dbus-daemon xvfb xauth
+          dbus-run-session -- bash scripts/test-flatpak.sh dist-release/mlocate_explorer-linux.tar.gz candidate/com.arran4.mlocate_explorer.mlocate_explorer-flatpak-manifest.json
+      - name: Upload verified metadata and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.route.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          gh release upload "$TAG" candidate/com.arran4.mlocate_explorer.mlocate_explorer-flatpak-app.json candidate/com.arran4.mlocate_explorer.mlocate_explorer-flatpak-manifest.json candidate/pull-packager-index.json
+          gh release edit "$TAG" --draft=false
+ | sort -V | tail -n 1 || true)
+            IFS=. read -r major minor patch <<< "${latest#v}"
+            major=${major:-0}; minor=${minor:-0}; patch=${patch:-0}
+            case "$RELEASE_MODE" in
+              release-major) major=$((major + 1)); minor=0; patch=0 ;;
+              release-minor) minor=$((minor + 1)); patch=0 ;;
+              release-patch) patch=$((patch + 1)) ;;
+              *) echo "Specify release_version_override for this release mode" >&2; exit 1 ;;
+            esac
+            tag="v$major.$minor.$patch"
+          fi
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]] || exit 1
+          # Fail closed before any upload to an existing published release.
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | [.tag_name, (.draft | tostring)] | @tsv')
+          if awk -F '\t' -v tag="$tag" '$1 == tag {found=1} END {exit !found}' <<< "$releases"; then
+            echo "Release $tag already exists; choose an unused version" >&2
+            exit 1
+          fi
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            test "$(git rev-parse "$tag^{commit}")" = "$GITHUB_SHA"
+          fi
+          echo "tag_name=$tag" >> "$GITHUB_OUTPUT"
 
   flutter-format:
     name: Flutter format (fast path)
@@ -204,20 +740,20 @@ jobs:
 
       - name: Build DEB
         run: |
-          fpm -s dir -t deb -n mlocate_explorer -v 1.0.0 --prefix /opt/mlocate_explorer build/linux/x64/release/bundle/=/opt/mlocate_explorer
+          fpm -s dir -t deb -n mlocate_explorer -v "${PACKAGE_VERSION#v}" --prefix /opt/mlocate_explorer build/linux/x64/release/bundle/=/opt/mlocate_explorer
 
       - name: Build RPM
         run: |
           sudo apt-get install -y rpm
-          fpm -s dir -t rpm -n mlocate_explorer -v 1.0.0 --prefix /opt/mlocate_explorer build/linux/x64/release/bundle/=/opt/mlocate_explorer
+          fpm -s dir -t rpm -n mlocate_explorer -v "${PACKAGE_VERSION#v}" --prefix /opt/mlocate_explorer build/linux/x64/release/bundle/=/opt/mlocate_explorer
 
       - name: Build APK
         run: |
-          fpm -s dir -t apk -n mlocate_explorer -v 1.0.0 --prefix /opt/mlocate_explorer build/linux/x64/release/bundle/=/opt/mlocate_explorer
+          fpm -s dir -t apk -n mlocate_explorer -v "${PACKAGE_VERSION#v}" --prefix /opt/mlocate_explorer build/linux/x64/release/bundle/=/opt/mlocate_explorer
       - name: Build Pacman
         run: |
           sudo apt-get install -y libarchive-tools zstd
-          fpm -s dir -t pacman -n mlocate_explorer -v 1.0.0 --prefix /opt/mlocate_explorer build/linux/x64/release/bundle/=/opt/mlocate_explorer
+          fpm -s dir -t pacman -n mlocate_explorer -v "${PACKAGE_VERSION#v}" --prefix /opt/mlocate_explorer build/linux/x64/release/bundle/=/opt/mlocate_explorer
 
       - name: Build Flatpak
         run: |
@@ -453,48 +989,10 @@ jobs:
       - name: Display structure of downloaded files
         run: ls -R dist-release
 
-      - name: Determine unused release tag
-        id: get_version
-        env:
-          RELEASE_MODE: ${{ inputs.mode }}
-          VERSION_OVERRIDE: ${{ inputs.release_version_override }}
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          git fetch --tags
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            tag="$GITHUB_REF_NAME"
-          elif [[ -n "$VERSION_OVERRIDE" ]]; then
-            tag="v${VERSION_OVERRIDE#v}"
-          else
-            latest=$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)
-            IFS=. read -r major minor patch <<< "${latest#v}"
-            major=${major:-0}; minor=${minor:-0}; patch=${patch:-0}
-            case "$RELEASE_MODE" in
-              release-major) major=$((major + 1)); minor=0; patch=0 ;;
-              release-minor) minor=$((minor + 1)); patch=0 ;;
-              release-patch) patch=$((patch + 1)) ;;
-              *) echo "Specify release_version_override for this release mode" >&2; exit 1 ;;
-            esac
-            tag="v$major.$minor.$patch"
-          fi
-          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]] || exit 1
-          # Fail closed before any upload to an existing published release.
-          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | [.tag_name, (.draft | tostring)] | @tsv')
-          if awk -F '\t' -v tag="$tag" '$1 == tag {found=1} END {exit !found}' <<< "$releases"; then
-            echo "Release $tag already exists; choose an unused version" >&2
-            exit 1
-          fi
-          if git show-ref --verify --quiet "refs/tags/$tag"; then
-            test "$(git rev-parse "$tag^{commit}")" = "$GITHUB_SHA"
-          fi
-          echo "tag_name=$tag" >> "$GITHUB_OUTPUT"
-
       - name: Create draft GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.get_version.outputs.tag_name || github.ref_name }}
+          tag_name: ${{ needs.route.outputs.tag_name }}
           draft: true
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
@@ -509,7 +1007,7 @@ jobs:
         with:
           version: v0.0.10
           mode: release
-          tag: ${{ steps.get_version.outputs.tag_name || github.ref_name }}
+          tag: ${{ needs.route.outputs.tag_name }}
           targets: flatpak
           upload: 'false'
       - name: Verify the exact Flatpak release archive
@@ -520,76 +1018,9 @@ jobs:
       - name: Upload verified metadata and publish
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.get_version.outputs.tag_name || github.ref_name }}
+          TAG: ${{ needs.route.outputs.tag_name }}
         run: |
           set -euo pipefail
           test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
           gh release upload "$TAG" candidate/com.arran4.mlocate_explorer.mlocate_explorer-flatpak-app.json candidate/com.arran4.mlocate_explorer.mlocate_explorer-flatpak-manifest.json candidate/pull-packager-index.json
           gh release edit "$TAG" --draft=false
-
-  prepare-next-version-pr:
-    name: Prepare next development iteration PR
-    needs: [route, publish-release]
-    if: needs.publish-release.result == 'success' && needs.route.outputs.run_release == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 0
-      - name: Bump to next version and open PR
-        env:
-          RELEASE_TAG: ${{ needs.publish-release.outputs.tag_name }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-
-          TAG_VERSION=${RELEASE_TAG#v}
-
-          # Get the current version in pubspec.yaml
-          CURRENT_VERSION=$(grep 'version: ' pubspec.yaml | sed 's/version: //' | tr -d '\r')
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          BRANCH="bump-version-$TAG_VERSION"
-          git checkout -b "$BRANCH"
-
-          # 1. Update pubspec.yaml to match the tag version (remove -next if present)
-          sed -i "s/version: $CURRENT_VERSION/version: $TAG_VERSION/" pubspec.yaml
-          git add pubspec.yaml
-          if ! git diff --cached --quiet; then
-            git commit -m "Release $TAG_VERSION"
-          fi
-
-          # 2. Calculate the next version
-          BASE_VERSION=$(echo "$TAG_VERSION" | cut -d '+' -f 1 | cut -d '-' -f 1)
-          if [[ "$TAG_VERSION" == *"+"* ]]; then
-            BUILD_NUM=$(echo "$TAG_VERSION" | cut -d '+' -f 2)
-          else
-            BUILD_NUM="1"
-          fi
-
-          MAJOR=$(echo "$BASE_VERSION" | cut -d '.' -f 1)
-          MINOR=$(echo "$BASE_VERSION" | cut -d '.' -f 2)
-          PATCH=$(echo "$BASE_VERSION" | cut -d '.' -f 3)
-
-          NEXT_PATCH=$((PATCH + 1))
-          NEXT_BUILD=$((BUILD_NUM + 1))
-
-          NEXT_VERSION="${MAJOR}.${MINOR}.${NEXT_PATCH}-next+${NEXT_BUILD}"
-
-          # Update pubspec.yaml to the next version
-          sed -i "s/version: $TAG_VERSION/version: $NEXT_VERSION/" pubspec.yaml
-          git add pubspec.yaml
-          if ! git diff --cached --quiet; then
-            git commit -m "Prepare next development iteration $NEXT_VERSION"
-          fi
-
-          # Push to the new branch and create PR against main
-          if [ $(git rev-list --count HEAD ^main) -gt 0 ]; then
-            git push --force -u origin "$BRANCH"
-            gh pr create --title "Prepare next development iteration $NEXT_VERSION" --body "Automated PR for next iteration after release." --base main --head "$BRANCH"
-          else
-            echo "No new commits, skipping PR creation."
-          fi
