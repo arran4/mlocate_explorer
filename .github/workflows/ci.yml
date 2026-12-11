@@ -39,6 +39,7 @@ jobs:
       run_code_checks: ${{ steps.decide.outputs.run_code_checks }}
       run_build: ${{ steps.decide.outputs.run_build }}
       run_release: ${{ steps.decide.outputs.run_release }}
+      tag_name: ${{ steps.get_version.outputs.tag_name }}
     steps:
       - id: decide
         run: |
@@ -62,6 +63,52 @@ jobs:
           else
             echo "run_release=false" >> "$GITHUB_OUTPUT"
           fi
+
+      - uses: actions/checkout@v4
+        if: steps.decide.outputs.run_release == 'true'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Determine unused release tag
+        id: get_version
+        if: steps.decide.outputs.run_release == 'true'
+        env:
+          RELEASE_MODE: ${{ inputs.mode }}
+          VERSION_OVERRIDE: ${{ inputs.release_version_override }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --tags
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            tag="$GITHUB_REF_NAME"
+          elif [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "Manual releases must use main or an existing tag" >&2; exit 1
+          elif [[ -n "$VERSION_OVERRIDE" ]]; then
+            tag="v${VERSION_OVERRIDE#v}"
+          else
+            latest=$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)
+            IFS=. read -r major minor patch <<< "${latest#v}"
+            major=${major:-0}; minor=${minor:-0}; patch=${patch:-0}
+            case "$RELEASE_MODE" in
+              release-major) major=$((major + 1)); minor=0; patch=0 ;;
+              release-minor) minor=$((minor + 1)); patch=0 ;;
+              release-patch) patch=$((patch + 1)) ;;
+              *) echo "Specify release_version_override for this release mode" >&2; exit 1 ;;
+            esac
+            tag="v$major.$minor.$patch"
+          fi
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]] || exit 1
+          # Fail closed before any upload to an existing published release.
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | [.tag_name, (.draft | tostring)] | @tsv')
+          if awk -F '\t' -v tag="$tag" '$1 == tag {found=1} END {exit !found}' <<< "$releases"; then
+            echo "Release $tag already exists; choose an unused version" >&2
+            exit 1
+          fi
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            test "$(git rev-parse "$tag^{commit}")" = "$GITHUB_SHA"
+          fi
+          echo "tag_name=$tag" >> "$GITHUB_OUTPUT"
 
   flutter-format:
     name: Flutter format (fast path)
@@ -144,6 +191,8 @@ jobs:
 
   build-linux:
     name: Build Linux
+    env:
+      PACKAGE_VERSION: ${{ needs.route.outputs.tag_name || 'v1.0.0' }}
     needs: [route, flutter-format, flutter-analyze, flutter-test]
     if: ${{ needs.route.outputs.run_build == 'true' }}
     runs-on: ubuntu-latest
@@ -160,6 +209,13 @@ jobs:
           sudo apt-get install -y ruby ruby-dev rubygems build-essential
           sudo gem install --no-document fpm
           sudo apt-get install -y flatpak flatpak-builder libfuse2
+      - name: Set release build version
+        if: needs.route.outputs.run_release == 'true'
+        shell: bash
+        env:
+          TAG: ${{ needs.route.outputs.tag_name }}
+        run: |
+          python -c 'import pathlib,re,os; p=pathlib.Path("pubspec.yaml"); v=os.environ["TAG"][1:]+"+"+os.environ["GITHUB_RUN_NUMBER"]; s,n=re.subn(r"(?m)^version:.*$", "version: "+v, p.read_text()); assert n==1; p.write_text(s)'
       - run: flutter pub get
       - run: flutter build linux --release
 
@@ -204,20 +260,20 @@ jobs:
 
       - name: Build DEB
         run: |
-          fpm -s dir -t deb -n mlocate_explorer -v 1.0.0 --prefix /opt/mlocate_explorer build/linux/x64/release/bundle/=/opt/mlocate_explorer
+          fpm -s dir -t deb -n mlocate_explorer -v "${PACKAGE_VERSION#v}" --prefix /opt/mlocate_explorer build/linux/x64/release/bundle/=/opt/mlocate_explorer
 
       - name: Build RPM
         run: |
           sudo apt-get install -y rpm
-          fpm -s dir -t rpm -n mlocate_explorer -v 1.0.0 --prefix /opt/mlocate_explorer build/linux/x64/release/bundle/=/opt/mlocate_explorer
+          fpm -s dir -t rpm -n mlocate_explorer -v "${PACKAGE_VERSION#v}" --prefix /opt/mlocate_explorer build/linux/x64/release/bundle/=/opt/mlocate_explorer
 
       - name: Build APK
         run: |
-          fpm -s dir -t apk -n mlocate_explorer -v 1.0.0 --prefix /opt/mlocate_explorer build/linux/x64/release/bundle/=/opt/mlocate_explorer
+          fpm -s dir -t apk -n mlocate_explorer -v "${PACKAGE_VERSION#v}" --prefix /opt/mlocate_explorer build/linux/x64/release/bundle/=/opt/mlocate_explorer
       - name: Build Pacman
         run: |
           sudo apt-get install -y libarchive-tools zstd
-          fpm -s dir -t pacman -n mlocate_explorer -v 1.0.0 --prefix /opt/mlocate_explorer build/linux/x64/release/bundle/=/opt/mlocate_explorer
+          fpm -s dir -t pacman -n mlocate_explorer -v "${PACKAGE_VERSION#v}" --prefix /opt/mlocate_explorer build/linux/x64/release/bundle/=/opt/mlocate_explorer
 
       - name: Build Flatpak
         run: |
@@ -245,6 +301,10 @@ jobs:
       - name: Clean build directory for Snapcraft
         run: rm -rf build/
 
+      - name: Set Snap version
+        if: needs.route.outputs.run_release == 'true'
+        run: |
+          sed -i "s/^version:.*/version: \"${PACKAGE_VERSION#v}+${GITHUB_RUN_NUMBER}\"/" snapcraft.yaml
       - name: Build Snap
         uses: snapcore/action-build@v1
         id: build-snap
@@ -282,6 +342,13 @@ jobs:
         with:
           flutter-version-file: .fvmrc
           channel: stable
+      - name: Set release build version
+        if: needs.route.outputs.run_release == 'true'
+        shell: bash
+        env:
+          TAG: ${{ needs.route.outputs.tag_name }}
+        run: |
+          python -c 'import pathlib,re,os; p=pathlib.Path("pubspec.yaml"); v=os.environ["TAG"][1:]+"+"+os.environ["GITHUB_RUN_NUMBER"]; s,n=re.subn(r"(?m)^version:.*$", "version: "+v, p.read_text()); assert n==1; p.write_text(s)'
       - run: flutter pub get
       - run: flutter build windows --release
 
@@ -307,6 +374,13 @@ jobs:
         with:
           flutter-version-file: .fvmrc
           channel: stable
+      - name: Set release build version
+        if: needs.route.outputs.run_release == 'true'
+        shell: bash
+        env:
+          TAG: ${{ needs.route.outputs.tag_name }}
+        run: |
+          python -c 'import pathlib,re,os; p=pathlib.Path("pubspec.yaml"); v=os.environ["TAG"][1:]+"+"+os.environ["GITHUB_RUN_NUMBER"]; s,n=re.subn(r"(?m)^version:.*$", "version: "+v, p.read_text()); assert n==1; p.write_text(s)'
       - run: flutter pub get
       - run: flutter build macos --release
 
@@ -349,6 +423,13 @@ jobs:
         with:
           flutter-version-file: .fvmrc
           channel: stable
+      - name: Set release build version
+        if: needs.route.outputs.run_release == 'true'
+        shell: bash
+        env:
+          TAG: ${{ needs.route.outputs.tag_name }}
+        run: |
+          python -c 'import pathlib,re,os; p=pathlib.Path("pubspec.yaml"); v=os.environ["TAG"][1:]+"+"+os.environ["GITHUB_RUN_NUMBER"]; s,n=re.subn(r"(?m)^version:.*$", "version: "+v, p.read_text()); assert n==1; p.write_text(s)'
       - run: flutter pub get
       - run: flutter build apk --release
       - run: flutter build appbundle --release
@@ -373,6 +454,13 @@ jobs:
         with:
           flutter-version-file: .fvmrc
           channel: stable
+      - name: Set release build version
+        if: needs.route.outputs.run_release == 'true'
+        shell: bash
+        env:
+          TAG: ${{ needs.route.outputs.tag_name }}
+        run: |
+          python -c 'import pathlib,re,os; p=pathlib.Path("pubspec.yaml"); v=os.environ["TAG"][1:]+"+"+os.environ["GITHUB_RUN_NUMBER"]; s,n=re.subn(r"(?m)^version:.*$", "version: "+v, p.read_text()); assert n==1; p.write_text(s)'
       - run: flutter pub get
 
       - name: Build unsigned iOS app
@@ -416,6 +504,13 @@ jobs:
         with:
           flutter-version-file: .fvmrc
           channel: stable
+      - name: Set release build version
+        if: needs.route.outputs.run_release == 'true'
+        shell: bash
+        env:
+          TAG: ${{ needs.route.outputs.tag_name }}
+        run: |
+          python -c 'import pathlib,re,os; p=pathlib.Path("pubspec.yaml"); v=os.environ["TAG"][1:]+"+"+os.environ["GITHUB_RUN_NUMBER"]; s,n=re.subn(r"(?m)^version:.*$", "version: "+v, p.read_text()); assert n==1; p.write_text(s)'
       - run: flutter pub get
       - run: flutter build web --release --base-href /mlocate_explorer/
 
@@ -434,11 +529,14 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release
+    concurrency:
+      group: publish-release
+      cancel-in-progress: false
     needs: [route, build-linux, build-windows, build-macos, build-android, build-ios]
     if: ${{ needs.route.outputs.run_release == 'true' }}
     runs-on: ubuntu-latest
     outputs:
-      tag_name: ${{ steps.get_version.outputs.tag_name }}
+      tag_name: ${{ needs.route.outputs.tag_name }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -453,33 +551,14 @@ jobs:
       - name: Display structure of downloaded files
         run: ls -R dist-release
 
-      - name: Determine unused release tag
-        id: get_version
+      - name: Recheck release identity before upload
         env:
-          RELEASE_MODE: ${{ inputs.mode }}
-          VERSION_OVERRIDE: ${{ inputs.release_version_override }}
           GH_TOKEN: ${{ github.token }}
-        shell: bash
+          TAG: ${{ needs.route.outputs.tag_name }}
         run: |
           set -euo pipefail
+          tag="$TAG"
           git fetch --tags
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            tag="$GITHUB_REF_NAME"
-          elif [[ -n "$VERSION_OVERRIDE" ]]; then
-            tag="v${VERSION_OVERRIDE#v}"
-          else
-            latest=$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)
-            IFS=. read -r major minor patch <<< "${latest#v}"
-            major=${major:-0}; minor=${minor:-0}; patch=${patch:-0}
-            case "$RELEASE_MODE" in
-              release-major) major=$((major + 1)); minor=0; patch=0 ;;
-              release-minor) minor=$((minor + 1)); patch=0 ;;
-              release-patch) patch=$((patch + 1)) ;;
-              *) echo "Specify release_version_override for this release mode" >&2; exit 1 ;;
-            esac
-            tag="v$major.$minor.$patch"
-          fi
-          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]] || exit 1
           # Fail closed before any upload to an existing published release.
           releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | [.tag_name, (.draft | tostring)] | @tsv')
           if awk -F '\t' -v tag="$tag" '$1 == tag {found=1} END {exit !found}' <<< "$releases"; then
@@ -489,12 +568,10 @@ jobs:
           if git show-ref --verify --quiet "refs/tags/$tag"; then
             test "$(git rev-parse "$tag^{commit}")" = "$GITHUB_SHA"
           fi
-          echo "tag_name=$tag" >> "$GITHUB_OUTPUT"
-
       - name: Create draft GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.get_version.outputs.tag_name || github.ref_name }}
+          tag_name: ${{ needs.route.outputs.tag_name }}
           draft: true
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
@@ -509,7 +586,7 @@ jobs:
         with:
           version: v0.0.10
           mode: release
-          tag: ${{ steps.get_version.outputs.tag_name || github.ref_name }}
+          tag: ${{ needs.route.outputs.tag_name }}
           targets: flatpak
           upload: 'false'
       - name: Verify the exact Flatpak release archive
@@ -520,76 +597,9 @@ jobs:
       - name: Upload verified metadata and publish
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.get_version.outputs.tag_name || github.ref_name }}
+          TAG: ${{ needs.route.outputs.tag_name }}
         run: |
           set -euo pipefail
           test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
           gh release upload "$TAG" candidate/com.arran4.mlocate_explorer.mlocate_explorer-flatpak-app.json candidate/com.arran4.mlocate_explorer.mlocate_explorer-flatpak-manifest.json candidate/pull-packager-index.json
           gh release edit "$TAG" --draft=false
-
-  prepare-next-version-pr:
-    name: Prepare next development iteration PR
-    needs: [route, publish-release]
-    if: needs.publish-release.result == 'success' && needs.route.outputs.run_release == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 0
-      - name: Bump to next version and open PR
-        env:
-          RELEASE_TAG: ${{ needs.publish-release.outputs.tag_name }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-
-          TAG_VERSION=${RELEASE_TAG#v}
-
-          # Get the current version in pubspec.yaml
-          CURRENT_VERSION=$(grep 'version: ' pubspec.yaml | sed 's/version: //' | tr -d '\r')
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          BRANCH="bump-version-$TAG_VERSION"
-          git checkout -b "$BRANCH"
-
-          # 1. Update pubspec.yaml to match the tag version (remove -next if present)
-          sed -i "s/version: $CURRENT_VERSION/version: $TAG_VERSION/" pubspec.yaml
-          git add pubspec.yaml
-          if ! git diff --cached --quiet; then
-            git commit -m "Release $TAG_VERSION"
-          fi
-
-          # 2. Calculate the next version
-          BASE_VERSION=$(echo "$TAG_VERSION" | cut -d '+' -f 1 | cut -d '-' -f 1)
-          if [[ "$TAG_VERSION" == *"+"* ]]; then
-            BUILD_NUM=$(echo "$TAG_VERSION" | cut -d '+' -f 2)
-          else
-            BUILD_NUM="1"
-          fi
-
-          MAJOR=$(echo "$BASE_VERSION" | cut -d '.' -f 1)
-          MINOR=$(echo "$BASE_VERSION" | cut -d '.' -f 2)
-          PATCH=$(echo "$BASE_VERSION" | cut -d '.' -f 3)
-
-          NEXT_PATCH=$((PATCH + 1))
-          NEXT_BUILD=$((BUILD_NUM + 1))
-
-          NEXT_VERSION="${MAJOR}.${MINOR}.${NEXT_PATCH}-next+${NEXT_BUILD}"
-
-          # Update pubspec.yaml to the next version
-          sed -i "s/version: $TAG_VERSION/version: $NEXT_VERSION/" pubspec.yaml
-          git add pubspec.yaml
-          if ! git diff --cached --quiet; then
-            git commit -m "Prepare next development iteration $NEXT_VERSION"
-          fi
-
-          # Push to the new branch and create PR against main
-          if [ $(git rev-list --count HEAD ^main) -gt 0 ]; then
-            git push --force -u origin "$BRANCH"
-            gh pr create --title "Prepare next development iteration $NEXT_VERSION" --body "Automated PR for next iteration after release." --base main --head "$BRANCH"
-          else
-            echo "No new commits, skipping PR creation."
-          fi
