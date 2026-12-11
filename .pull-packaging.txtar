@@ -1,0 +1,69 @@
+Pull Packager Flatpak producer. Reuse the existing Linux archive and actual GTK application ID.
+-- config.json --
+{
+  "name": "mlocate_explorer",
+  "license": "BSD-3-Clause",
+  "targets": {
+    "flatpak": {
+      "id": "com.arran4.mlocate_explorer.mlocate_explorer",
+      "branch": "stable",
+      "flatpak-assets": {
+        "x86_64": "mlocate_explorer-linux.tar.gz"
+      }
+    }
+  }
+}
+-- flatpak-binary/manifest.json.tmpl --
+{
+  "app-id": "com.arran4.mlocate_explorer.mlocate_explorer",
+  "runtime": "org.gnome.Platform",
+  "runtime-version": "50",
+  "sdk": "org.gnome.Sdk",
+  "command": "mlocate_explorer",
+  "finish-args": [
+    "--share=ipc",
+    "--socket=wayland",
+    "--socket=fallback-x11",
+    "--device=dri"
+  ],
+  "modules": [
+    {
+      "name": "mlocate_explorer",
+      "buildsystem": "simple",
+      "build-commands": [
+        "bundle=$(find release -type f -name mlocate_explorer -print); test -f \"$bundle\"; root=$(dirname \"$bundle\"); test -f \"$root/lib/libflutter_linux_gtk.so\"; test -f \"$root/data/icudtl.dat\"; install -d /app/lib/mlocate_explorer; cp -a \"$root/.\" /app/lib/mlocate_explorer/",
+        "chmod 755 /app/lib/mlocate_explorer/mlocate_explorer",
+        "install -Dm755 launch.sh /app/bin/mlocate_explorer",
+        "install -Dm644 com.arran4.mlocate_explorer.mlocate_explorer.desktop /app/share/applications/com.arran4.mlocate_explorer.mlocate_explorer.desktop",
+        "install -Dm644 com.arran4.mlocate_explorer.mlocate_explorer.metainfo.xml /app/share/metainfo/com.arran4.mlocate_explorer.mlocate_explorer.metainfo.xml",
+        "install -Dm644 release/flatpak-icon.png /app/share/icons/hicolor/512x512/apps/com.arran4.mlocate_explorer.mlocate_explorer.png"
+      ],
+      "sources": [
+        {
+          "type": "archive",
+          "url": {{ json .Asset.URL }},
+          "sha256": {{ json .Asset.SHA256 }},
+          "strip-components": 0,
+          "dest": "release"
+        },
+        {
+          "type": "script",
+          "dest-filename": "launch.sh",
+          "commands": [
+            "exec /app/lib/mlocate_explorer/mlocate_explorer \"$@\""
+          ]
+        },
+        {
+          "type": "inline",
+          "dest-filename": "com.arran4.mlocate_explorer.mlocate_explorer.desktop",
+          "contents": "[Desktop Entry]\nType=Application\nName=mlocate Explorer\nComment=Browse and search mlocate databases\nExec=mlocate_explorer\nIcon=com.arran4.mlocate_explorer.mlocate_explorer\nTerminal=false\nCategories=Utility;FileTools;\n"
+        },
+        {
+          "type": "inline",
+          "dest-filename": "com.arran4.mlocate_explorer.mlocate_explorer.metainfo.xml",
+          "contents": "<component type=\"desktop-application\"><id>com.arran4.mlocate_explorer.mlocate_explorer</id><name>mlocate Explorer</name><summary>Browse and search mlocate databases</summary><metadata_license>CC0-1.0</metadata_license><project_license>BSD-3-Clause</project_license><description><p>Explore filesystem snapshots stored in mlocate databases and export directory listings.</p></description><launchable type=\"desktop-id\">com.arran4.mlocate_explorer.mlocate_explorer.desktop</launchable><url type=\"homepage\">https://github.com/arran4/mlocate_explorer</url><releases><release version=\"{{ .Version }}\" date=\"{{ .ReleaseDate }}\"/></releases><content_rating type=\"oars-1.1\"/></component>"
+        }
+      ]
+    }
+  ]
+}

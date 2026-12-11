@@ -162,8 +162,10 @@ jobs:
 
       - name: Create Linux zip
         run: |
+          cp macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_512.png build/linux/x64/release/bundle/flatpak-icon.png
           cd build/linux/x64/release/bundle
           tar -czf ../../../../../mlocate_explorer-linux.tar.gz .
+          rm flatpak-icon.png
 
       - name: Build AppImage
         run: |
@@ -422,7 +424,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        if: github.event_name == 'workflow_dispatch'
 
       - name: Collect artifacts
         uses: actions/download-artifact@v4
@@ -445,11 +446,12 @@ jobs:
             echo "tag_name=v$VERSION" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Publish GitHub release
+      - name: Create draft GitHub release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.get_version.outputs.tag_name || github.ref_name }}
-          draft: false
+          draft: true
+          target_commitish: ${{ github.sha }}
           generate_release_notes: true
           discussion_category_name: '📣 Announcements'
           files: dist-release/**
@@ -457,10 +459,33 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Stage Flatpak package metadata
+        uses: arran4/pull-packager@v0.0.10
+        with:
+          version: v0.0.10
+          mode: release
+          tag: ${{ steps.get_version.outputs.tag_name || github.ref_name }}
+          targets: flatpak
+          upload: 'false'
+      - name: Verify the exact Flatpak release archive
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder dbus-daemon xvfb xauth
+          dbus-run-session -- bash scripts/test-flatpak.sh dist-release/mlocate_explorer-linux.tar.gz candidate/com.arran4.mlocate_explorer.mlocate_explorer-flatpak-manifest.json
+      - name: Upload verified metadata and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.get_version.outputs.tag_name || github.ref_name }}
+        run: |
+          set -euo pipefail
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          gh release upload "$TAG" candidate/com.arran4.mlocate_explorer.mlocate_explorer-flatpak-app.json candidate/com.arran4.mlocate_explorer.mlocate_explorer-flatpak-manifest.json candidate/pull-packager-index.json
+          gh release edit "$TAG" --draft=false
+
   prepare-next-version-pr:
     name: Prepare next development iteration PR
     needs: [route, publish-release]
-    if: always() && needs.route.outputs.run_release == 'true'
+    if: needs.publish-release.result == 'success' && needs.route.outputs.run_release == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -500,8 +525,6 @@ jobs:
           git add pubspec.yaml
           if ! git diff --cached --quiet; then
             git commit -m "Release $TAG_VERSION"
-            git tag -f "v$TAG_VERSION"
-            git push -f origin "v$TAG_VERSION"
           fi
 
           # 2. Calculate the next version
