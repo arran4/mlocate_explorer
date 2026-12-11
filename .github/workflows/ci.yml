@@ -85,6 +85,7 @@ jobs:
           if [[ -n $(git status --porcelain -- '*.dart') ]]; then
             echo "changes=true" >> "$GITHUB_OUTPUT"
             git status --porcelain -- '*.dart'
+            git diff -- '*.dart'
           else
             echo "changes=false" >> "$GITHUB_OUTPUT"
           fi
