@@ -15,7 +15,6 @@ class MyApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       title: 'mlocate DB Explorer',
       theme: ThemeData(primarySwatch: Colors.blue),
-      builder: (context, child) => MaterialUiCompatibilityBridge(child: child!),
       home: const FilePickerScreen(),
     );
   }
