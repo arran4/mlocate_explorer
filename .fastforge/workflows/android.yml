@@ -1,0 +1,19 @@
+name: Package android
+on:
+  workflow_dispatch:
+    inputs:
+      reuse-build:
+        description: Package an existing Flutter build
+        default: 'false'
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - shell: bash
+        env:
+          REUSE_BUILD: ${{ inputs.reuse-build }}
+        run: |
+          set -euo pipefail
+          args=(--skip-clean)
+          if [[ "$REUSE_BUILD" == true ]]; then args=(--skip-build); fi
+          fastforge --no-version-check package --platform android --targets apk,aab --output dist/ "${args[@]}"

@@ -1,7 +1,19 @@
 name: Package macos
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      reuse-build:
+        description: Package an existing Flutter build
+        default: 'false'
 jobs:
   package:
     runs-on: macos-latest
     steps:
-      - run: fastforge --no-version-check package --platform macos --targets dmg,zip --output dist/
+      - shell: bash
+        env:
+          REUSE_BUILD: ${{ inputs.reuse-build }}
+        run: |
+          set -euo pipefail
+          args=(--skip-clean)
+          if [[ "$REUSE_BUILD" == true ]]; then args=(--skip-build); fi
+          fastforge --no-version-check package --platform macos --targets dmg,pkg --output dist/ "${args[@]}"
