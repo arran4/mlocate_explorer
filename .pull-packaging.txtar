@@ -31,20 +31,6 @@ Pull Packager Flatpak producer. Reuse the existing Linux archive and actual GTK 
       "bundle": {
         "app": "mlocate_explorer.app"
       }
-    },
-    "arch": {
-      "extends": "linux",
-      "dependencies": [
-        "gtk3",
-        "gcc-libs"
-      ]
-    },
-    "nix": {
-      "extends": "linux",
-      "dependencies": [
-        "gtk3",
-        "glib"
-      ]
     }
   },
   "description": "Browse and search mlocate databases",
@@ -55,20 +41,6 @@ Pull Packager Flatpak producer. Reuse the existing Linux archive and actual GTK 
       "binary": "mlocate_explorer",
       "platform-assets": {
         "windows/x86_64": "mlocate_explorer-windows.zip"
-      }
-    },
-    "linux": {
-      "id": "mlocate-explorer",
-      "name": "mlocate Explorer",
-      "binary": "mlocate_explorer",
-      "platform-assets": {
-        "linux/x86_64": "mlocate_explorer-linux.tar.gz"
-      },
-      "bundle": {
-        "desktop-id": "com.arran4.mlocate_explorer.mlocate_explorer",
-        "icon": "flatpak-icon.png",
-        "categories": "Utility;",
-        "gtk": true
       }
     }
   }
