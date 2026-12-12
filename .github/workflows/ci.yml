@@ -327,7 +327,7 @@ jobs:
   build-windows:
     name: Build Windows
     needs: [route, flutter-format, flutter-analyze, flutter-test]
-    if: ${{ needs.route.outputs.run_build == 'true' }}
+    if: ${{ needs.route.outputs.run_build == 'true' || (github.event_name == 'pull_request' && needs.route.outputs.run_code_checks == 'true') }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -355,6 +355,28 @@ jobs:
       - name: Create Windows zip
         run: |
           Compress-Archive -Path build\windows\x64\runner\Release\* -DestinationPath mlocate_explorer-windows.zip
+
+      - name: Verify the complete Windows ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'mlocate-zip-smoke'
+          Expand-Archive mlocate_explorer-windows.zip -DestinationPath $root
+          foreach ($file in @('mlocate_explorer.exe', 'flutter_windows.dll', 'data/icudtl.dat', 'data/flutter_assets')) {
+            if (-not (Test-Path (Join-Path $root $file))) { throw "Missing $file" }
+          }
+          $exe = Join-Path $root 'mlocate_explorer.exe'
+          $bytes = [IO.File]::ReadAllBytes($exe)
+          $pe = [BitConverter]::ToInt32($bytes, 0x3c)
+          if ([BitConverter]::ToUInt16($bytes, $pe + 4) -ne 0x8664) { throw 'Expected x64 executable' }
+          $proc = Start-Process -FilePath $exe -WorkingDirectory $root -PassThru
+          try {
+            Start-Sleep -Seconds 5
+            $proc.Refresh()
+            if ($proc.HasExited) { throw "GUI exited early: $($proc.ExitCode)" }
+          } finally {
+            if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          }
 
       - name: Upload Windows Artifacts
         uses: actions/upload-artifact@v4
@@ -581,13 +603,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Stage Flatpak package metadata
-        uses: arran4/pull-packager@v0.0.10
+      - name: Stage package metadata
+        uses: arran4/pull-packager@latest
         with:
-          version: v0.0.10
           mode: release
           tag: ${{ needs.route.outputs.tag_name }}
-          targets: flatpak
+          targets: flatpak,scoop,winget,chocolatey
           upload: 'false'
       - name: Verify the exact Flatpak release archive
         run: |
@@ -601,5 +622,14 @@ jobs:
         run: |
           set -euo pipefail
           test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
-          gh release upload "$TAG" candidate/com.arran4.mlocate_explorer.mlocate_explorer-flatpak-app.json candidate/com.arran4.mlocate_explorer.mlocate_explorer-flatpak-manifest.json candidate/pull-packager-index.json
+          shopt -s nullglob
+          metadata=()
+          for file in candidate/*; do
+            [[ -f "$file" ]] || exit 1
+            [[ "$file" == candidate/pull-packager-index.json ]] || metadata+=("$file")
+          done
+          # Two Flatpak, one Scoop, three WinGet and two Chocolatey recipes.
+          test "${#metadata[@]}" -eq 8
+          gh release upload "$TAG" "${metadata[@]}"
+          gh release upload "$TAG" candidate/pull-packager-index.json
           gh release edit "$TAG" --draft=false
