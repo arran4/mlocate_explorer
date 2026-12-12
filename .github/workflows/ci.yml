@@ -581,13 +581,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Stage Flatpak package metadata
-        uses: arran4/pull-packager@v0.0.10
+      - name: Stage package metadata
+        uses: arran4/pull-packager@latest
         with:
-          version: v0.0.10
           mode: release
           tag: ${{ needs.route.outputs.tag_name }}
-          targets: flatpak
+          targets: flatpak,scoop,winget,chocolatey
           upload: 'false'
       - name: Verify the exact Flatpak release archive
         run: |
@@ -601,5 +600,14 @@ jobs:
         run: |
           set -euo pipefail
           test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
-          gh release upload "$TAG" candidate/com.arran4.mlocate_explorer.mlocate_explorer-flatpak-app.json candidate/com.arran4.mlocate_explorer.mlocate_explorer-flatpak-manifest.json candidate/pull-packager-index.json
+          shopt -s nullglob
+          metadata=()
+          for file in candidate/*; do
+            [[ -f "$file" ]] || exit 1
+            [[ "$file" == candidate/pull-packager-index.json ]] || metadata+=("$file")
+          done
+          # Two Flatpak, one Scoop, three WinGet and two Chocolatey recipes.
+          test "${#metadata[@]}" -eq 8
+          gh release upload "$TAG" "${metadata[@]}"
+          gh release upload "$TAG" candidate/pull-packager-index.json
           gh release edit "$TAG" --draft=false
