@@ -57,6 +57,21 @@ The application is fully responsive and supports mobile viewports perfectly.
 
 ## 📥 Installation
 
+### Flatpak (Linux)
+
+Install [Flatpak](https://flatpak.org/setup/) 1.17.1 or newer for signed OCI remote support. Add Flathub for runtime dependencies and the [signed Arran Flatpak repository](https://arran4.github.io/flatpak-repo/):
+
+```sh
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak remote-add --user --if-not-exists arran4-flatpak https://arran4.github.io/flatpak-repo/arran4-flatpak.flatpakrepo
+flatpak install --user arran4-flatpak com.arran4.mlocate_explorer.mlocate_explorer//stable
+flatpak run --user --branch=stable com.arran4.mlocate_explorer.mlocate_explorer
+```
+
+Available for x86_64 Linux. Update with `flatpak update --user`. Use the application's file picker to select an accessible mlocate database.
+
+### Direct downloads
+
 Pre-compiled binaries will be automatically uploaded to **GitHub Releases** for each platform.
 
 1. Navigate to the [Releases page](../../releases).
