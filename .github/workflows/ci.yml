@@ -7,7 +7,6 @@ on:
     tags: ['v*', 'v*.*.*', 'v*.*.*-rc*', 'v*.*.*-beta*', 'test-*']
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, closed]
-    branches: [main, master]
   workflow_dispatch:
     inputs:
       mode:
