@@ -70,6 +70,30 @@ flatpak run --user --branch=stable com.arran4.mlocate_explorer.mlocate_explorer
 
 Available for x86_64 Linux. Update with `flatpak update --user`. Use the application's file picker to select an accessible mlocate database.
 
+### Scoop (Windows x64)
+
+With [Scoop](https://scoop.sh/) and Git installed, add the [Arran bucket](https://github.com/arran4/scoop-bucket) once, then install:
+
+```powershell
+scoop bucket add arran4 https://github.com/arran4/scoop-bucket
+scoop install arran4/mlocate-explorer
+```
+
+Update using `scoop update mlocate-explorer`.
+
+### Chocolatey (Windows x64)
+
+The [Chocolatey recipe collection](https://github.com/arran4/chocolatey-packages) is not an online package feed. Install [Chocolatey](https://docs.chocolatey.org/en-us/choco/setup/) and Git, then run the following in an elevated PowerShell terminal after reviewing the package recipe:
+
+```powershell
+git clone https://github.com/arran4/chocolatey-packages.git
+cd chocolatey-packages/packages/mlocate-explorer
+choco pack
+choco install mlocate-explorer --source . --yes
+```
+
+To update, pull the latest recipe from the collection, run `choco pack` again and use `choco upgrade mlocate-explorer --source . --yes`.
+
 ### Direct downloads
 
 Pre-compiled binaries will be automatically uploaded to **GitHub Releases** for each platform.
