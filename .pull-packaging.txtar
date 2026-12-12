@@ -10,9 +10,37 @@ Pull Packager Flatpak producer. Reuse the existing Linux archive and actual GTK 
       "flatpak-assets": {
         "x86_64": "mlocate_explorer-linux.tar.gz"
       }
+    },
+    "scoop": {
+      "id": "mlocate-explorer",
+      "name": "mlocate Explorer",
+      "description": "Browse and search mlocate databases",
+      "binary": "mlocate_explorer",
+      "platform-assets": {
+        "windows/x86_64": "mlocate_explorer-windows.zip"
+      }
+    },
+    "winget": {
+      "id": "arran4.mlocate-explorer",
+      "name": "mlocate Explorer",
+      "description": "Browse and search mlocate databases",
+      "binary": "mlocate_explorer",
+      "platform-assets": {
+        "windows/x86_64": "mlocate_explorer-windows.zip"
+      }
+    },
+    "chocolatey": {
+      "id": "mlocate-explorer",
+      "name": "mlocate Explorer",
+      "description": "Browse and search mlocate databases",
+      "binary": "mlocate_explorer",
+      "platform-assets": {
+        "windows/x86_64": "mlocate_explorer-windows.zip"
+      }
     }
   }
 }
+
 -- flatpak-binary/manifest.json.tmpl --
 {
   "app-id": "com.arran4.mlocate_explorer.mlocate_explorer",
@@ -66,4 +94,19 @@ Pull Packager Flatpak producer. Reuse the existing Linux archive and actual GTK 
       ]
     }
   ]
+}
+
+-- scoop-binary.tmpl --
+{
+  "version": {{ json .Version }},
+  "description": {{ json .Description }},
+  "homepage": {{ json .Homepage }},
+  "license": {{ json .License }},
+  "architecture": {
+    "64bit": {
+      "url": {{ json .Asset.URL }},
+      "hash": {{ json .Asset.SHA256 }}
+    }
+  },
+  "shortcuts": [["mlocate_explorer.exe", "mlocate Explorer"]]
 }
