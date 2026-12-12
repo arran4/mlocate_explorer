@@ -36,7 +36,7 @@ dependencies:
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.6
-  file_picker: ^8.0.3
+  file_picker: ^13.6.1
   flutter_treeview: ^1.0.7+1
   dartobjectutils: ^0.1.1
   glob: ^2.1.3
