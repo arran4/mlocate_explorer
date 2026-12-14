@@ -249,10 +249,10 @@ class _FilePickerScreenState extends State<FilePickerScreen> {
   }
 
   Future<void> _pickFile() async {
-    var result = await FilePicker.platform.pickFiles();
-    if (result != null) {
+    final result = await FilePicker.pickFile();
+    if (result != null && result.path != null && mounted) {
       setState(() {
-        filePath = result.files.single.path;
+        filePath = result.path;
         _isLoading = true;
         _loadingProgress = null;
         _loadingStatus = 'Opening...';
@@ -263,8 +263,17 @@ class _FilePickerScreenState extends State<FilePickerScreen> {
   }
 
   Future<void> _scanFileSystem() async {
-    String? selectedDirectory = await FilePicker.platform.getDirectoryPath();
-    if (selectedDirectory != null) {
+    final String? selectedDirectory;
+    if (Platform.isAndroid) {
+      // The scanner currently uses dart:io paths, not Android SAF tree URIs.
+      // Keep the existing path-based behavior until SAF scanning is supported.
+      // ignore: deprecated_member_use
+      selectedDirectory = await FilePicker.getDirectoryPath();
+    } else {
+      final directory = await FilePicker.pickDirectory();
+      selectedDirectory = directory?.toFilePath();
+    }
+    if (selectedDirectory != null && mounted) {
       setState(() {
         filePath = selectedDirectory;
         _isLoading = true;
@@ -809,22 +818,14 @@ class _FilePickerScreenState extends State<FilePickerScreen> {
         ? 'zip'
         : 'txt';
 
-    final savePath = await FilePicker.platform.saveFile(
-      dialogTitle: 'Export Whole DB',
-      fileName: 'exported.$ext',
-    );
-
-    if (savePath != null) {
+    final temporary = await Directory.systemTemp.createTemp('mlocate-export-');
+    final file = File('${temporary.path}/exported.$ext');
+    final savePath = file.path;
+    try {
       if (format == 'mlocate') {
         try {
           // Direct export using rootNode without filtering
           await compute(_writeMlocateDb, [savePath, rootNode!]);
-
-          if (mounted && context.mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('Exported database to $savePath')),
-            );
-          }
         } catch (e) {
           if (mounted && context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
@@ -834,6 +835,7 @@ class _FilePickerScreenState extends State<FilePickerScreen> {
               ),
             );
           }
+          return;
         }
       } else if (format == 'tar' || format == 'zip') {
         final archive = Archive();
@@ -870,11 +872,6 @@ class _FilePickerScreenState extends State<FilePickerScreen> {
             throw Exception('Encoder returned empty data');
           }
           await File(savePath).writeAsBytes(archiveData);
-          if (mounted && context.mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('Exported database to $savePath')),
-            );
-          }
         } catch (e) {
           if (mounted && context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
@@ -884,6 +881,7 @@ class _FilePickerScreenState extends State<FilePickerScreen> {
               ),
             );
           }
+          return;
         }
       } else if (format == 'json') {
         Map<String, dynamic> serializeNode(Node n) {
@@ -913,11 +911,6 @@ class _FilePickerScreenState extends State<FilePickerScreen> {
 
         final Map<String, dynamic> data = serializeNode(rootNode!);
         await File(savePath).writeAsString(jsonEncode(data));
-        if (mounted && context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Exported database to $savePath')),
-          );
-        }
       } else {
         final buffer = StringBuffer();
         if (format == 'ascii') {
@@ -928,12 +921,25 @@ class _FilePickerScreenState extends State<FilePickerScreen> {
           }
         }
         await File(savePath).writeAsString(buffer.toString());
-        if (mounted && context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Exported database to $savePath')),
-          );
-        }
       }
+      final destination = await FilePicker.saveFileFromStream(
+        dialogTitle: 'Export Whole DB',
+        fileName: 'exported.$ext',
+        data: file.openRead().map(Uint8List.fromList),
+      );
+      if (destination != null && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Exported database to $destination')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to export database: $e')),
+        );
+      }
+    } finally {
+      await temporary.delete(recursive: true);
     }
   }
 
@@ -1086,12 +1092,10 @@ class _FilePickerScreenState extends State<FilePickerScreen> {
         : format == 'zip'
         ? 'zip'
         : 'txt';
-    final savePath = await FilePicker.platform.saveFile(
-      dialogTitle: 'Export Directory',
-      fileName: 'directory_export.$ext',
-    );
-
-    if (savePath != null) {
+    final temporary = await Directory.systemTemp.createTemp('mlocate-export-');
+    final file = File('${temporary.path}/directory_export.$ext');
+    final savePath = file.path;
+    try {
       if (format == 'mlocate') {
         Node cloneTree(Node n) {
           final childrenList = <Node>[];
@@ -1218,11 +1222,24 @@ class _FilePickerScreenState extends State<FilePickerScreen> {
         }
         await File(savePath).writeAsString(buffer.toString());
       }
-      if (mounted) {
+      final destination = await FilePicker.saveFileFromStream(
+        dialogTitle: 'Export Directory',
+        fileName: 'directory_export.$ext',
+        data: file.openRead().map(Uint8List.fromList),
+      );
+      if (destination != null && mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text('Exported to $savePath')));
+        ).showSnackBar(SnackBar(content: Text('Exported to $destination')));
       }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to export directory: $e')),
+        );
+      }
+    } finally {
+      await temporary.delete(recursive: true);
     }
   }
 
