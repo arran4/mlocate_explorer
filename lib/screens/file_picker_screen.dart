@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:isolate';
 
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -264,8 +263,17 @@ class _FilePickerScreenState extends State<FilePickerScreen> {
   }
 
   Future<void> _scanFileSystem() async {
-    String? selectedDirectory = await FilePicker.getDirectoryPath();
-    if (selectedDirectory != null) {
+    final String? selectedDirectory;
+    if (Platform.isAndroid) {
+      // The scanner currently uses dart:io paths, not Android SAF tree URIs.
+      // Keep the existing path-based behavior until SAF scanning is supported.
+      // ignore: deprecated_member_use
+      selectedDirectory = await FilePicker.getDirectoryPath();
+    } else {
+      final directory = await FilePicker.pickDirectory();
+      selectedDirectory = directory?.toFilePath();
+    }
+    if (selectedDirectory != null && mounted) {
       setState(() {
         filePath = selectedDirectory;
         _isLoading = true;
@@ -818,8 +826,6 @@ class _FilePickerScreenState extends State<FilePickerScreen> {
         try {
           // Direct export using rootNode without filtering
           await compute(_writeMlocateDb, [savePath, rootNode!]);
-
-
         } catch (e) {
           if (mounted && context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
@@ -866,7 +872,6 @@ class _FilePickerScreenState extends State<FilePickerScreen> {
             throw Exception('Encoder returned empty data');
           }
           await File(savePath).writeAsBytes(archiveData);
-
         } catch (e) {
           if (mounted && context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
@@ -906,7 +911,6 @@ class _FilePickerScreenState extends State<FilePickerScreen> {
 
         final Map<String, dynamic> data = serializeNode(rootNode!);
         await File(savePath).writeAsString(jsonEncode(data));
-
       } else {
         final buffer = StringBuffer();
         if (format == 'ascii') {
@@ -917,7 +921,6 @@ class _FilePickerScreenState extends State<FilePickerScreen> {
           }
         }
         await File(savePath).writeAsString(buffer.toString());
-
       }
       final destination = await FilePicker.saveFileFromStream(
         dialogTitle: 'Export Whole DB',
