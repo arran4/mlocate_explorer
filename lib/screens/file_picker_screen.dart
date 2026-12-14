@@ -1228,9 +1228,9 @@ class _FilePickerScreenState extends State<FilePickerScreen> {
         data: file.openRead().map(Uint8List.fromList),
       );
       if (destination != null && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Exported to $destination')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Exported to $destination')));
       }
     } catch (e) {
       if (mounted) {
