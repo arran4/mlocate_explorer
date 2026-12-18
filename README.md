@@ -42,6 +42,10 @@ The `mlocate.db` file is typically used by the `locate` command-line utility on 
   </div>
 </div>
 
+### Locate search results
+
+![Desktop locate search with matching demo report file and directory paths](assets/locate-results-report.png)
+
 ### Mobile Experience
 The application is fully responsive and supports mobile viewports perfectly.
 
@@ -49,7 +53,7 @@ The application is fully responsive and supports mobile viewports perfectly.
   <div style="display: flex; flex-direction: row; justify-content: center; gap: 15px;">
     <img src="assets/android_home.png" width="220" alt="Mobile Home" style="border-radius: 10px;" />
     <img src="assets/android_dir.png" width="220" alt="Mobile Directory" style="border-radius: 10px;" />
-    <img src="assets/android_locate.png" width="220" alt="Mobile Locate Mode" style="border-radius: 10px;" />
+    <img src="assets/mobile-locate-results.png" width="220" alt="Mobile locate search with matching demo report paths" style="border-radius: 10px;" />
   </div>
 </div>
 
